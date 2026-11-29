@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -371,9 +372,14 @@ private fun VideoLayout(
     val maxX = (areaW - boxW - edge).coerceAtLeast(minX)
     val minY = topInset
     val maxY = (areaH - boxH - bottomInset).coerceAtLeast(minY)
-    androidx.compose.runtime.LaunchedEffect(areaW, areaH) {
-        if (!placed && areaW > 0f && areaH > 0f) {
-            posX.snapTo(maxX); posY.snapTo(minY); placed = true
+    androidx.compose.runtime.LaunchedEffect(areaW, areaH, topInset, bottomInset) {
+        if (areaW > 0f && areaH > 0f) {
+            if (!placed) {
+                posX.snapTo(maxX); posY.snapTo(minY); placed = true
+            } else {
+                // The screen was measured again: keep the box inside the new limits
+                posX.snapTo(posX.value.coerceIn(minX, maxX)); posY.snapTo(posY.value.coerceIn(minY, maxY))
+            }
         }
     }
 
@@ -448,22 +454,32 @@ private fun VideoLayout(
                 }
             }
             // Catches the tap (the video view itself does not pass it on)
+            // The gesture code never restarts (fixed key) and reads the latest sizes through these holders,
+            // so a change of screen size or insets in the middle of a touch cannot cancel it.
+            val latestBounds by androidx.compose.runtime.rememberUpdatedState(floatArrayOf(minX, maxX, minY, maxY, areaW, boxW, boxH))
+            val canSwap by androidx.compose.runtime.rememberUpdatedState(state.cameraOn)
             Box(
                 modifier = Modifier.fillMaxSize()
-                    .clickable(enabled = state.cameraOn) { swapped = !swapped }
-                    .pointerInput(maxX, maxY) {
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            if (canSwap) swapped = !swapped
+                        }
+                    }
+                    .pointerInput(Unit) {
                         detectDragGestures(
                             onDragEnd = {
-                                val toRight = posX.value + boxW / 2 > areaW / 2
-                                val toBottom = posY.value + boxH / 2 > (minY + maxY + boxH) / 2
-                                dragScope.launch { posX.animateTo(if (toRight) maxX else minX) }
-                                dragScope.launch { posY.animateTo(if (toBottom) maxY else minY) }
+                                val bd = latestBounds
+                                val toRight = posX.value + bd[5] / 2 > bd[4] / 2
+                                val toBottom = posY.value + bd[6] / 2 > (bd[2] + bd[3] + bd[6]) / 2
+                                dragScope.launch { posX.animateTo(if (toRight) bd[1] else bd[0]) }
+                                dragScope.launch { posY.animateTo(if (toBottom) bd[3] else bd[2]) }
                             }
                         ) { change, amount ->
                             change.consume()
                             dragScope.launch {
-                                posX.snapTo((posX.value + amount.x).coerceIn(minX, maxX))
-                                posY.snapTo((posY.value + amount.y).coerceIn(minY, maxY))
+                                val bd = latestBounds
+                                posX.snapTo((posX.value + amount.x).coerceIn(bd[0], bd[1]))
+                                posY.snapTo((posY.value + amount.y).coerceIn(bd[2], bd[3]))
                             }
                         }
                     }

@@ -56,9 +56,9 @@ class AuthViewModel : ViewModel() {
 
     private val _signupVerifyState = MutableStateFlow(SignupVerificationState())
 
-    // True while a new Google account still has to choose its country before Home opens
-    private val _needsCountry = MutableStateFlow(false)
-    val needsCountry: StateFlow<Boolean> = _needsCountry.asStateFlow()
+    // Country found from the phone's location on the welcome page (ISO code)
+    @Volatile private var detectedCountry: String = ""
+    fun setDetectedCountry(iso: String) { detectedCountry = iso.trim().uppercase() }
     val signupVerifyState: StateFlow<SignupVerificationState> = _signupVerifyState.asStateFlow()
 
     private var resendTimerJob: Job? = null
@@ -274,8 +274,8 @@ class AuthViewModel : ViewModel() {
                     when {
                         state.isLogin -> completeLogin()
                         state.isGoogleSignup -> {
-                            // A new Google account must now choose its country; Home opens after that
-                            _needsCountry.value = true
+                            // A new Google account gets the country found by the app; Home opens after that
+                            finishGoogleSignup()
                         }
                         else -> onSuccess()
                     }
@@ -360,41 +360,26 @@ class AuthViewModel : ViewModel() {
         onCancelled()
     }
 
-    /** Saves the country chosen by a new Google account, then lets it into the app. */
-    fun setGoogleCountry(isoCode: String) {
-        if (!_needsCountry.value) return
-        val user = auth.currentUser ?: return
-        val iso = isoCode.trim().uppercase()
-        if (iso.isBlank()) return
-        // Switch off first: the picker also calls its dismiss handler right after a choice
-        _needsCountry.value = false
+    /** Saves the detected country on a new Google account, then lets it into the app. */
+    private fun finishGoogleSignup() {
+        val user = auth.currentUser
+        val iso = detectedCountry
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (user == null || iso.isBlank()) throw IllegalStateException("no country")
                 firestore.collection("users").document(user.uid)
                     .set(mapOf("country" to iso), SetOptions.merge())
                     .await()
                 releaseHold()
             } catch (e: Exception) {
-                _needsCountry.value = true
-                _uiState.value = AuthUiState.Error("Couldn't save your country. Check your connection and try again.")
+                // Could not save: cancel this new sign-up so nothing half-made stays behind
+                try { user?.delete()?.await() } catch (_: Exception) {}
+                auth.signOut()
+                otpHold = false
+                _currentUser.value = auth.currentUser
+                _uiState.value = AuthUiState.Error("Couldn't finish sign up. Check your connection and try again.")
             }
         }
-    }
-
-    /** Closing the country step cancels the new Google sign-up, like closing the code step does. */
-    fun cancelGoogleSignup(onCancelled: () -> Unit = {}) {
-        if (!_needsCountry.value) return
-        _needsCountry.value = false
-        val user = auth.currentUser
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                user?.delete()?.await()
-            } catch (e: Exception) {}
-            auth.signOut()
-            otpHold = false
-            _currentUser.value = auth.currentUser
-        }
-        onCancelled()
     }
 
     fun signUp(name: String, email: String, pass: String, confirmPass: String, country: String) {

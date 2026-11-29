@@ -1,11 +1,19 @@
 package com.fabxdi.dibadge.ui.auth
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
 import android.net.Uri
 import android.util.Patterns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,21 +57,25 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.fabxdi.dibadge.R
 import com.fabxdi.dibadge.ui.theme.DiBadgeTheme
-import com.fabxdi.dibadge.ui.profile.CountryPickerSheet
 import com.fabxdi.dibadge.util.CountryData
+import com.fabxdi.dibadge.util.CountryDetector
 import com.fabxdi.dibadge.util.maskEmail
 import com.fabxdi.dibadge.viewmodel.AuthUiState
 import com.fabxdi.dibadge.viewmodel.AuthViewModel
 import com.fabxdi.dibadge.viewmodel.SignupVerificationState
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -123,11 +136,75 @@ fun AuthScreen(
 
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
 
-    // Country is required when creating an account
-    var selectedCountryIso by remember { mutableStateOf("") }
-    var countryError by remember { mutableStateOf<String?>(null) }
-    var showCountrySheet by remember { mutableStateOf(false) }
-    val needsGoogleCountry by viewModel.needsCountry.collectAsState()
+    // The country is found from the phone's location. Login and sign up wait for it.
+    var detectedIso by remember { mutableStateOf("") }
+    var detectStatus by remember { mutableStateOf(DetectStatus.Finding) }
+    var detectMessage by remember { mutableStateOf("") }
+    var permissionBlocked by remember { mutableStateOf(false) }
+    var detectJob by remember { mutableStateOf<Job?>(null) }
+    val countryReady = detectStatus == DetectStatus.Found
+
+    fun runDetection() {
+        if (detectJob?.isActive == true) return
+        detectStatus = DetectStatus.Finding
+        detectJob = coroutineScope.launch {
+            when (val r = CountryDetector.detect(context)) {
+                is CountryDetector.Result.Found -> {
+                    detectedIso = r.iso
+                    viewModel.setDetectedCountry(r.iso)
+                    detectStatus = DetectStatus.Found
+                }
+                CountryDetector.Result.LocationOff -> {
+                    detectMessage = "Location is switched off. Turn it on and try again."
+                    detectStatus = DetectStatus.Failed
+                }
+                else -> {
+                    detectMessage = "Couldn't find your country. Check your connection and try again."
+                    detectStatus = DetectStatus.Failed
+                }
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) {
+            permissionBlocked = false
+            runDetection()
+        } else {
+            val act = context.findActivity()
+            permissionBlocked = act != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.ACCESS_COARSE_LOCATION)
+            detectMessage = "Location permission is needed to find your country."
+            detectStatus = DetectStatus.Failed
+        }
+    }
+
+    fun startDetection() {
+        if (CountryDetector.hasPermission(context)) {
+            runDetection()
+        } else {
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+            )
+        }
+    }
+
+    LaunchedEffect(Unit) { startDetection() }
+
+    // Coming back from Settings (permission or location switch): try again by itself
+    val lifecycleOwner = context.findActivity() as? ComponentActivity
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                detectStatus != DetectStatus.Found &&
+                CountryDetector.hasPermission(context)
+            ) runDetection()
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
 
     // Short messages (for example "New code sent") were never shown; show them as a toast
     LaunchedEffect(snackbarMessage) {
@@ -135,9 +212,6 @@ fun AuthScreen(
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             snackbarMessage = null
         }
-    }
-    LaunchedEffect(needsGoogleCountry) {
-        if (needsGoogleCountry) snackbarMessage = "Choose your country to finish signing up"
     }
 
     LaunchedEffect(currentUser) {
@@ -147,6 +221,7 @@ fun AuthScreen(
     }
 
     val isLoading = uiState is AuthUiState.Loading
+    val canProceed = countryReady && !isLoading
 
 
     val pageBgColor = colors.background
@@ -204,8 +279,7 @@ fun AuthScreen(
         val isEmailValid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches().also { if (!it) emailError = "Enter a valid email address" }
         val isPassValid = (password.length >= 8).also { if (!it) passwordError = "Password must be at least 8 characters" }
         val isMatch = (confirmPassword == password).also { if (!it) confirmPasswordError = "Passwords do not match" }
-        val isCountryValid = selectedCountryIso.isNotBlank().also { if (!it) countryError = "Select your country" }
-        if (isEmailValid && isPassValid && isMatch && isCountryValid) {
+        if (isEmailValid && isPassValid && isMatch && countryReady) {
             viewModel.checkEmailAndRequestSignupCode(
                 email = email,
                 onRegistered = {
@@ -277,14 +351,36 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            Spacer(modifier = Modifier.height(28.dp))
+            CountryStatus(
+                status = detectStatus,
+                countryName = CountryData.getCountryDisplayName(detectedIso),
+                message = detectMessage,
+                accent = tealAccent,
+                textColor = secondaryTextColor,
+                errorColor = errorColor,
+                onRetry = {
+                    if (permissionBlocked) {
+                        try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(Uri.fromParts("package", context.packageName, null))
+                            )
+                        } catch (e: Exception) {}
+                    } else {
+                        startDetection()
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Google
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
-                    .clickable(enabled = !isLoading) { triggerGoogleSignIn() },
+                    .alpha(if (countryReady) 1f else 0.4f)
+                    .clickable(enabled = canProceed) { triggerGoogleSignIn() },
                 shape = RoundedCornerShape(30.dp),
                 color = if (isDarkTheme) primaryTextColor else cardBgColor,
                 border = if (isDarkTheme) null else BorderStroke(1.dp, outlineColor)
@@ -318,11 +414,13 @@ fun AuthScreen(
                     viewModel.clearError()
                     showForm = true
                 },
-                enabled = !isLoading,
+                enabled = canProceed,
                 shape = RoundedCornerShape(30.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tealAccent,
-                    contentColor = onTealColor
+                    contentColor = onTealColor,
+                    disabledContainerColor = tealAccent.copy(alpha = 0.38f),
+                    disabledContentColor = onTealColor.copy(alpha = 0.38f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -358,7 +456,8 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .clickable(enabled = !isLoading) {
+                    .alpha(if (countryReady) 1f else 0.4f)
+                    .clickable(enabled = canProceed) {
                         isSignUpMode = true
                         viewModel.clearError()
                         showForm = true
@@ -508,26 +607,12 @@ fun AuthScreen(
                             )
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Country Tile (required)
-                        LoginTileSelect(
-                            label = "Country",
-                            value = CountryData.getCountryDisplayName(selectedCountryIso),
-                            errorMessage = countryError,
-                            enabled = !isLoading,
-                            onClick = {
-                                focusManager.clearFocus()
-                                showCountrySheet = true
-                            }
-                        )
-
                         Spacer(modifier = Modifier.height(28.dp))
 
                         // Sign up Button
                         Button(
                             onClick = { performSignupValidationAndCheck() },
-                            enabled = !isLoading,
+                            enabled = canProceed,
                             shape = RoundedCornerShape(28.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = tealAccent,
@@ -600,7 +685,7 @@ fun AuthScreen(
                                     focusManager.clearFocus()
                                     val isEmailValid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches().also { if (!it) emailError = "Enter a valid email address" }
                                     val isPassValid = (password.length >= 8).also { if (!it) passwordError = "Password must be at least 8 characters" }
-                                    if (isEmailValid && isPassValid) {
+                                    if (isEmailValid && isPassValid && countryReady) {
                                         viewModel.login(email, password)
                                     }
                                 }
@@ -631,11 +716,11 @@ fun AuthScreen(
                                 focusManager.clearFocus()
                                 val isEmailValid = Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches().also { if (!it) emailError = "Enter a valid email address" }
                                 val isPassValid = (password.length >= 8).also { if (!it) passwordError = "Password must be at least 8 characters" }
-                                if (isEmailValid && isPassValid) {
+                                if (isEmailValid && isPassValid && countryReady) {
                                     viewModel.login(email, password)
                                 }
                             },
-                            enabled = !isLoading,
+                            enabled = canProceed,
                             shape = RoundedCornerShape(28.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = tealAccent,
@@ -699,7 +784,7 @@ fun AuthScreen(
                     Surface(
                         modifier = Modifier
                             .height(56.dp)
-                            .clickable(enabled = !isLoading) { triggerGoogleSignIn() },
+                            .clickable(enabled = canProceed) { triggerGoogleSignIn() },
                         shape = RoundedCornerShape(28.dp),
                         color = cardBgColor,
                         border = BorderStroke(1.dp, outlineColor)
@@ -740,7 +825,6 @@ fun AuthScreen(
                             emailError = null
                             passwordError = null
                             confirmPasswordError = null
-                            countryError = null
                             viewModel.clearError()
                         },
                     contentAlignment = Alignment.Center
@@ -767,30 +851,6 @@ fun AuthScreen(
         }
     }
 
-    // Country picker for the sign-up form
-    if (showCountrySheet) {
-        CountryPickerSheet(
-            selectedIsoCode = selectedCountryIso,
-            showDialCode = false,
-            onCountrySelected = { country ->
-                selectedCountryIso = country.isoCode
-                countryError = null
-            },
-            onDismiss = { showCountrySheet = false }
-        )
-    }
-
-    // A new Google account must choose a country before it can continue
-    if (needsGoogleCountry) {
-        CountryPickerSheet(
-            showDialCode = false,
-            onCountrySelected = { country -> viewModel.setGoogleCountry(country.isoCode) },
-            onDismiss = {
-                viewModel.cancelGoogleSignup { snackbarMessage = "Sign up cancelled" }
-            }
-        )
-    }
-
     // Signup Verification Code Sheet
     if (signupVerifyState.isOpen) {
         SignupVerificationSheet(
@@ -802,7 +862,7 @@ fun AuthScreen(
                     onSuccess = {
                         // Only called when a new email account was being created; logging in and
                         // Google sign-up are finished inside the view model.
-                        viewModel.signUp("", email, password, confirmPassword, selectedCountryIso)
+                        viewModel.signUp("", email, password, confirmPassword, detectedIso)
                     }
                 )
             },
@@ -1307,6 +1367,61 @@ fun LoginTileSelect(
                 color = errorColor,
                 modifier = Modifier.padding(start = 4.dp)
             )
+        }
+    }
+}
+private enum class DetectStatus { Finding, Failed, Found }
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Shows whether the country was found: searching, failed (with Retry) or found. */
+@Composable
+private fun CountryStatus(
+    status: DetectStatus,
+    countryName: String,
+    message: String,
+    accent: Color,
+    textColor: Color,
+    errorColor: Color,
+    onRetry: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        when (status) {
+            DetectStatus.Finding -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = "Finding your country\u2026", fontSize = 13.sp, color = textColor)
+            }
+            DetectStatus.Failed -> {
+                Text(text = message, fontSize = 13.sp, color = errorColor, textAlign = TextAlign.Center)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, accent),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Text(text = "Retry", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accent)
+                }
+            }
+            DetectStatus.Found -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.LocationOn,
+                    contentDescription = null,
+                    tint = textColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = countryName, fontSize = 13.sp, color = textColor)
+            }
         }
     }
 }

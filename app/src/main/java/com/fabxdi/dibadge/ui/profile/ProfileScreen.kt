@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,6 +36,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fabxdi.dibadge.ui.components.DiBadgeDatePicker
 import com.fabxdi.dibadge.ui.theme.DiBadgeTheme
+import com.fabxdi.dibadge.util.CountryDetector
 import com.fabxdi.dibadge.viewmodel.ExperienceViewModel
 import com.fabxdi.dibadge.viewmodel.ProfileUiState
 import com.fabxdi.dibadge.viewmodel.ProfileViewModel
@@ -70,7 +72,6 @@ fun ProfileScreen(
     var showVerifyEmailFirstDialog by remember { mutableStateOf(false) }
     var showUsernameConfirmDialog by remember { mutableStateOf(false) }
     var showPhoneCountrySheet by remember { mutableStateOf(false) }
-    var showCountryPickerSheet by remember { mutableStateOf(false) }
 
     var savedSignatureMode by remember { mutableStateOf("draw") }
     var savedTypedName by remember { mutableStateOf("") }
@@ -184,6 +185,23 @@ fun ProfileScreen(
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 snackbarMessage = "Badge number copied"
             }
+        }
+    }
+
+    // Country comes from the phone's location. Refresh finds it again and saves it.
+    val refreshingCountry by viewModel.refreshingCountry.collectAsState()
+    fun doRefreshCountry() {
+        viewModel.refreshCountry(context) { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) {
+            doRefreshCountry()
+        } else {
+            Toast.makeText(context, "Location permission is needed to find your country.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -370,7 +388,19 @@ fun ProfileScreen(
                         secondaryTextColor = secondaryTextColor,
                         focusManager = focusManager,
                         onShowPhoneCountrySheet = { showPhoneCountrySheet = true },
-                        onShowCountryPickerSheet = { showCountryPickerSheet = true },
+                        isRefreshingCountry = refreshingCountry,
+                        onRefreshCountry = {
+                            if (CountryDetector.hasPermission(context)) {
+                                doRefreshCountry()
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                    )
+                                )
+                            }
+                        },
                         onShowDatePickerDialog = { showDatePickerDialog = true }
                     )
 
@@ -520,18 +550,6 @@ fun ProfileScreen(
                 viewModel.updatePhoneCountryCode(country.dialCode)
             },
             onDismiss = { showPhoneCountrySheet = false }
-        )
-    }
-
-    // Residence Country Sheet
-    if (showCountryPickerSheet) {
-        CountryPickerSheet(
-            selectedIsoCode = profileData.country,
-            showDialCode = false,
-            onCountrySelected = { country ->
-                viewModel.updateCountry(country.isoCode)
-            },
-            onDismiss = { showCountryPickerSheet = false }
         )
     }
 

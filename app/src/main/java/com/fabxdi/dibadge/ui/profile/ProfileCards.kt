@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -675,7 +676,8 @@ fun ProfileContactCard(
     secondaryTextColor: Color,
     focusManager: FocusManager,
     onShowPhoneCountrySheet: () -> Unit,
-    onShowCountryPickerSheet: () -> Unit,
+    isRefreshingCountry: Boolean,
+    onRefreshCountry: () -> Unit,
     onShowDatePickerDialog: () -> Unit
 ) {
     Surface(
@@ -722,7 +724,7 @@ fun ProfileContactCard(
 
             HorizontalDivider(thickness = 1.dp, color = dividerColor)
 
-            // Country Row
+            // Country Row: found from the phone's location, not chosen by hand
             val countryDisplayName = remember(profileData.country) {
                 CountryData.getCountryDisplayName(profileData.country)
             }
@@ -730,17 +732,32 @@ fun ProfileContactCard(
             ProfileCardRow(
                 label = "Country",
                 value = countryDisplayName,
+                placeholderText = "Not found yet",
                 onValueChange = {},
                 readOnly = true,
                 enabled = !isSaving,
-                onFieldClick = { if (!isSaving) onShowCountryPickerSheet() },
                 trailingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (countryDisplayName.isNotBlank()) "Country, $countryDisplayName. Double tap to change." else "Select Country",
-                        tint = secondaryTextColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(enabled = !isSaving && !isRefreshingCountry) { onRefreshCountry() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isRefreshingCountry) {
+                            CircularProgressIndicator(
+                                color = secondaryTextColor,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh country from your location",
+                                tint = secondaryTextColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
             )
 

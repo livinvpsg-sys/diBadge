@@ -10,6 +10,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fabxdi.dibadge.util.CountryDetector
 import com.fabxdi.dibadge.util.UsernameFormatResult
 import com.fabxdi.dibadge.util.capitalizeName
 import com.fabxdi.dibadge.util.cleanAndFormatUsernameInput
@@ -297,7 +298,6 @@ class ProfileViewModel : ViewModel() {
                 curr.email.trim() != init.email.trim() ||
                 curr.phone.trim() != init.phone.trim() ||
                 curr.phoneCountryCode.trim() != init.phoneCountryCode.trim() ||
-                curr.country.trim().uppercase() != init.country.trim().uppercase() ||
                 curr.birthday.trim() != init.birthday.trim() ||
                 curr.bio.trim() != init.bio.trim() ||
                 curr.photoUrl.trim() != init.photoUrl.trim() ||
@@ -484,8 +484,37 @@ class ProfileViewModel : ViewModel() {
         _profileData.value = _profileData.value.copy(phoneCountryCode = code)
     }
 
-    fun updateCountry(isoCode: String) {
-        _profileData.value = _profileData.value.copy(country = isoCode.trim().uppercase())
+    private val _refreshingCountry = MutableStateFlow(false)
+    val refreshingCountry: StateFlow<Boolean> = _refreshingCountry.asStateFlow()
+
+    /**
+     * Finds the country again from the phone's location and saves it straight away.
+     * It is not part of the Save button, and the location itself is not kept.
+     */
+    fun refreshCountry(context: Context, onResult: (String) -> Unit) {
+        val user = auth.currentUser ?: return
+        if (_refreshingCountry.value) return
+        _refreshingCountry.value = true
+        val app = context.applicationContext
+        viewModelScope.launch {
+            val message = when (val r = CountryDetector.detect(app)) {
+                is CountryDetector.Result.Found -> try {
+                    firestore.collection("users").document(user.uid)
+                        .set(mapOf("country" to r.iso), SetOptions.merge())
+                        .await()
+                    _profileData.value = _profileData.value.copy(country = r.iso)
+                    initialProfileData = initialProfileData.copy(country = r.iso)
+                    "Country updated"
+                } catch (e: Exception) {
+                    "Couldn't save your country. Check your connection and try again."
+                }
+                CountryDetector.Result.NoPermission -> "Location permission is needed to find your country."
+                CountryDetector.Result.LocationOff -> "Location is switched off. Turn it on and try again."
+                CountryDetector.Result.Failed -> "Couldn't find your country. Check your connection and try again."
+            }
+            _refreshingCountry.value = false
+            onResult(message)
+        }
     }
 
     fun updateBirthday(value: String) {
@@ -881,7 +910,6 @@ class ProfileViewModel : ViewModel() {
                         "organization" to current.organization.trim(),
                         "phone" to current.phone.trim(),
                         "phoneCountryCode" to current.phoneCountryCode.trim(),
-                        "country" to current.country.trim().uppercase(),
                         "birthday" to current.birthday.trim(),
                         "bio" to current.bio.trim(),
                         "photoUrl" to (if (finalPhotoUrl.startsWith("file://")) (userDoc.getString("photoUrl") ?: "") else finalPhotoUrl),

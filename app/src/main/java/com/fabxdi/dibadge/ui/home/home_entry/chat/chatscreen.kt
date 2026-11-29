@@ -262,9 +262,9 @@ fun ChatScreen(
             // (A group with one or two members and an empty description is still not mistaken for one.)
             val others = members.filter { !it.isYou && it.uid != currentUserId }
             members.size == 2 && others.size == 1 &&
-                others[0].displayName.trim().equals(currentEntry.title.trim(), ignoreCase = true) &&
-                !subLower.endsWith("member") && !subLower.endsWith("members") &&
-                subLower != "project group" && subLower != "group"
+                    others[0].displayName.trim().equals(currentEntry.title.trim(), ignoreCase = true) &&
+                    !subLower.endsWith("member") && !subLower.endsWith("members") &&
+                    subLower != "project group" && subLower != "group"
         }
     }
 
@@ -1017,7 +1017,7 @@ fun ChatScreen(
         }
     }
 
-    // ---- Calls (1:1 only)
+    // ---- Calls (1:1 and group)
     var callMenuOpen by remember { mutableStateOf(false) }
     var pendingCallVideo by remember { mutableStateOf(false) }
     val callCtx = LocalContext.current
@@ -1026,6 +1026,22 @@ fun ChatScreen(
         val engine = com.fabxdi.dibadge.call.CallEngine.get(callCtx)
         if (engine.isBusy) {
             com.fabxdi.dibadge.call.CallActivity.open(callCtx)
+            return
+        }
+        if (!isOneToOne) {
+            // A group call: join the one already running in this chat, otherwise start a new one
+            val gid = currentEntry.id.toString()
+            scope.launch {
+                val active = kotlinx.coroutines.withTimeoutOrNull(3000) {
+                    com.fabxdi.dibadge.call.GroupCallRepository().observeActive(gid).first()
+                }
+                if (active != null) {
+                    com.fabxdi.dibadge.call.CallActivity.joinGroup(callCtx, active.id)
+                } else {
+                    engine.startGroupCall(gid, currentEntry.title, me, video)
+                    com.fabxdi.dibadge.call.CallActivity.open(callCtx)
+                }
+            }
             return
         }
         engine.startCall(
@@ -1049,7 +1065,7 @@ fun ChatScreen(
     }
     fun requestCall(video: Boolean) {
         callMenuOpen = false
-        if (otherUid.isBlank()) return
+        if (isOneToOne && otherUid.isBlank()) return
         pendingCallVideo = video
         val need = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (video) need.add(Manifest.permission.CAMERA)
@@ -1106,7 +1122,7 @@ fun ChatScreen(
                 onSearchOlder = { searchOlder() },
                 onSearchNewer = { searchNewer() },
                 callMenuOpen = callMenuOpen,
-                onToggleCall = if (isDisconnected) null else { { callMenuOpen = !callMenuOpen } },
+                onToggleCall = if (isOneToOne && isDisconnected) null else { { callMenuOpen = !callMenuOpen } },
                 statusLine = if (isDisconnected) "Not connected" else "",
                 hasUnreadAnnouncement = !isOneToOne && announcementItems.any {
                     it.mustAck && it.isOngoing(System.currentTimeMillis()) && !it.readAt.containsKey(currentUserId)
@@ -2349,7 +2365,7 @@ fun ChatScreen(
                     showAttachmentOptions = false
                 }
         ) {
-            if (callMenuOpen && isOneToOne) {
+            if (callMenuOpen) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2409,6 +2425,11 @@ fun ChatScreen(
                         canManage = com.fabxdi.dibadge.ui.home.home_entry.chat_details.canUserAssignTasks(pinnedRole),
                         memberUids = pinnedMemberUids,
                         onOpen = { focusAnnouncementId = it.id; menuSheetAction = "announcements" }
+                    )
+                    // "Group call in progress · Join"
+                    com.fabxdi.dibadge.call.GroupCallBanner(
+                        groupId = currentEntry.id.toString(),
+                        textColor = primaryTextColor
                     )
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
