@@ -251,11 +251,21 @@ fun ChatScreen(
     var activePickerTabOverride by remember { mutableStateOf<MentionPickerMode?>(null) }
     var selectedFailedMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
-    val isOneToOne = remember(currentEntry, members) {
+    val isOneToOne = remember(currentEntry, members, currentUserId) {
         val subLower = currentEntry.subtitle.trim().lowercase()
-        // Same rule as the chat details screen: only a chat marked direct is one-to-one.
-        // (A group with one or two members and an empty description used to be mistaken for one.)
-        subLower in listOf("direct", "chat", "one-to-one")
+        if (subLower in listOf("direct", "chat", "one-to-one")) {
+            true
+        } else {
+            // Once a nickname is set for the contact, the chat's subtitle IS the nickname (for example "wife"),
+            // so the subtitle alone cannot say it is one-to-one. Then it is one-to-one when it has exactly two
+            // people and the other one is the person the chat is named after.
+            // (A group with one or two members and an empty description is still not mistaken for one.)
+            val others = members.filter { !it.isYou && it.uid != currentUserId }
+            members.size == 2 && others.size == 1 &&
+                others[0].displayName.trim().equals(currentEntry.title.trim(), ignoreCase = true) &&
+                !subLower.endsWith("member") && !subLower.endsWith("members") &&
+                subLower != "project group" && subLower != "group"
+        }
     }
 
     val otherMember = remember(members, currentUserId) {

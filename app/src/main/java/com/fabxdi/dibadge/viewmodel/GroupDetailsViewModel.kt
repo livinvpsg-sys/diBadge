@@ -180,6 +180,10 @@ class GroupDetailsViewModel : ViewModel() {
     private var idToSource: Map<String, Pair<String, String>> = emptyMap()
     private var listeningGroupId: String? = null
 
+    // What the chat list says about this chat, kept to tell a one-to-one chat whose subtitle is a nickname
+    private var entryTitle: String = ""
+    private var entrySubLower: String = ""
+
     // Ids of chat messages that still exist (not deleted). Files stored for a message that is
     // gone are hidden here, so deleted chat media no longer leaves empty tiles behind.
     private var liveMsgIds: Set<String> = emptySet()
@@ -256,7 +260,10 @@ class GroupDetailsViewModel : ViewModel() {
 
         val subLower = initialSubtitle.trim().lowercase()
         val isDirect = subLower in listOf("direct", "chat", "one-to-one") || initialName.lowercase() == "direct"
-        _isOneToOne.value = isDirect
+        entryTitle = initialName.trim()
+        entrySubLower = subLower
+        // This runs again while the chat is open: do not lose a one-to-one found from the members (see resolveMembers)
+        if (isDirect || listeningGroupId != groupId) _isOneToOne.value = isDirect
 
         _groupName.value = initialName.ifBlank { if (isDirect) "Chat" else "Group" }
         val isMemberCountInitial = subLower.let { it.endsWith("member") || it.endsWith("members") }
@@ -1637,6 +1644,21 @@ class GroupDetailsViewModel : ViewModel() {
         // Ensure Owner is first in the list
         val sortedMembers = memberList.sortedByDescending { it.role.equals("owner", ignoreCase = true) }
         _members.value = sortedMembers
+
+        // Once a nickname is set for the contact, the chat's subtitle IS the nickname (for example "wife"), so the
+        // subtitle cannot say it is one-to-one. It is one-to-one when it has two people and the other one is the
+        // person the chat is named after.
+        if (!_isOneToOne.value && sortedMembers.size == 2) {
+            val other = sortedMembers.singleOrNull { !it.isYou && it.uid != currentUid }
+            if (other != null && entryTitle.isNotBlank() &&
+                other.displayName.trim().equals(entryTitle, ignoreCase = true) &&
+                !entrySubLower.endsWith("member") && !entrySubLower.endsWith("members") &&
+                entrySubLower != "project group" && entrySubLower != "group"
+            ) {
+                _isOneToOne.value = true
+                _groupSubtitle.value = ""
+            }
+        }
 
         val otherMember = sortedMembers.find { !it.isYou && it.uid != currentUid }
         if (otherMember != null) {

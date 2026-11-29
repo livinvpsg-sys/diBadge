@@ -192,6 +192,15 @@ private fun CallHost(
     }
     val askForCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) engine.setCameraOn(true)
+        else android.widget.Toast.makeText(
+            context,
+            "Camera permission is off. Turn it on in Settings > Apps > diBadge > Permissions.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
+    // Messages from the engine, such as "Could not start the camera"
+    LaunchedEffect(Unit) {
+        engine.notices.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
     }
 
     fun answer() {

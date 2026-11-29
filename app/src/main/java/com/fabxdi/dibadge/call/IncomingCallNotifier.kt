@@ -72,7 +72,8 @@ object IncomingCallNotifier {
 
         val caller = Person.Builder().setName(callerName).setImportant(true).build()
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_dibadge)
+            .setColor(0xFF3A6FE0.toInt())
             .setContentTitle(callerName)
             .setContentText(if (video) "Incoming diBadge video call" else "Incoming diBadge voice call")
             .setCategory(NotificationCompat.CATEGORY_CALL)

@@ -99,7 +99,8 @@ class CallService : Service() {
             this, 11, end, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_dibadge)
+            .setColor(0xFF3A6FE0.toInt())
             .setContentTitle(s.peerName.ifBlank { "diBadge call" })
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_CALL)

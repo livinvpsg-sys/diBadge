@@ -192,7 +192,30 @@ class ToDoViewModel(application: Application) : AndroidViewModel(application) {
                         val existingIds = reminderDao.getAllHomeEntriesList().map { it.id }.toSet()
                         val hiddenIds = deletedGroupIds(userId)
                         for (doc in snapshot.documents) {
-                            if (doc.getString("type") == "direct") continue
+                            if (doc.getString("type") == "direct") {
+                                // A chat the other person started. It gets its Home row as soon as a message
+                                // has been sent in it (not just because the other person opened the chat).
+                                val chatId = doc.id.toIntOrNull() ?: continue
+                                if (chatId in existingIds || doc.id in hiddenIds) continue
+                                val hasMessage = !doc.getString("lastMessage").isNullOrBlank() ||
+                                    (doc.getLong("lastMessageTimestamp") ?: 0L) > 0L
+                                if (!hasMessage) continue
+                                val members = (doc.get("members") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                                val otherUid = members.firstOrNull { it != userId } ?: continue
+                                val otherName = try {
+                                    firestore.collection("users").document(otherUid).get().await()
+                                        .getString("displayName").orEmpty()
+                                } catch (ex: Exception) { "" }.ifBlank { "User" }
+                                reminderDao.insertHomeEntry(
+                                    HomeEntryEntity(
+                                        id = chatId,
+                                        title = otherName,
+                                        subtitle = "Direct",
+                                        initials = otherName.take(1).uppercase()
+                                    )
+                                )
+                                continue
+                            }
                             if (doc.id in hiddenIds) continue
                             val id = doc.id.toIntOrNull() ?: continue
                             if (id in existingIds) continue

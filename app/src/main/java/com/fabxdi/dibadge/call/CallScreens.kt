@@ -12,7 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -340,26 +348,57 @@ private fun VideoLayout(
     onToggleCamera: (Boolean) -> Unit
 ) {
     var remoteHasVideo by remember(remoteTrack) { mutableStateOf(false) }
+    // Tap the small box to swap: your own video full screen, the other person small (tap again to swap back)
+    var swapped by remember { mutableStateOf(false) }
+    // With your camera off there is nothing of yours to enlarge
+    val bigIsLocal = swapped && state.cameraOn
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // The other person: their picture until their video starts
-        if (!remoteHasVideo) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                CallAvatar(state.peerName, 120)
-            }
+    // The small box can be dragged anywhere; on release it slides to the nearest corner
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val dragScope = androidx.compose.runtime.rememberCoroutineScope()
+    var areaW by remember { mutableStateOf(0f) }
+    var areaH by remember { mutableStateOf(0f) }
+    val posX = remember { androidx.compose.animation.core.Animatable(0f) }
+    val posY = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    val boxW = with(density) { 96.dp.toPx() }
+    val boxH = with(density) { 132.dp.toPx() }
+    val edge = with(density) { 14.dp.toPx() }
+    val topInset = WindowInsets.statusBars.getTop(density).toFloat() + with(density) { 76.dp.toPx() }
+    // keeps clear of the buttons at the bottom
+    val bottomInset = WindowInsets.navigationBars.getBottom(density).toFloat() + with(density) { 170.dp.toPx() }
+    val minX = edge
+    val maxX = (areaW - boxW - edge).coerceAtLeast(minX)
+    val minY = topInset
+    val maxY = (areaH - boxH - bottomInset).coerceAtLeast(minY)
+    androidx.compose.runtime.LaunchedEffect(areaW, areaH) {
+        if (!placed && areaW > 0f && areaH > 0f) {
+            posX.snapTo(maxX); posY.snapTo(minY); placed = true
         }
-        WebRtcVideo(
-            track = remoteTrack,
-            eglContext = engine.eglContext,
-            mirror = false,
-            overlay = false,
-            onFirstFrame = { remoteHasVideo = true },
-            modifier = Modifier.fillMaxSize().alpha(if (remoteHasVideo) 1f else 0f)
-        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize().androidx_onSize { w, h -> areaW = w; areaH = h }) {
+        // The big picture. Recreated on a swap so each picture is drawn (and mirrored) correctly.
+        androidx.compose.runtime.key(bigIsLocal) {
+            // The other person: their picture until their video starts
+            if (!bigIsLocal && !remoteHasVideo) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    CallAvatar(state.peerName, 120)
+                }
+            }
+            WebRtcVideo(
+                track = if (bigIsLocal) localTrack else remoteTrack,
+                eglContext = engine.eglContext,
+                mirror = bigIsLocal && state.frontCamera,
+                overlay = false,
+                onFirstFrame = { if (!bigIsLocal) remoteHasVideo = true },
+                modifier = Modifier.fillMaxSize().alpha(if (bigIsLocal || remoteHasVideo) 1f else 0f)
+            )
+        }
 
         // Name and time over a soft shade
         Column(
@@ -374,28 +413,61 @@ private fun VideoLayout(
             Text(statusText(state), fontSize = 13.sp, color = Color(0xFFC3C9D0))
         }
 
-        // You, small, top right
+        // The small box (you, or the other person after a swap). Drag it; it settles in a corner.
         Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 76.dp, end = 14.dp)
+                .offset { androidx.compose.ui.unit.IntOffset(posX.value.toInt(), posY.value.toInt()) }
+                .alpha(if (placed) 1f else 0f)
                 .size(width = 96.dp, height = 132.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF3A3F52)),
             contentAlignment = Alignment.Center
         ) {
-            if (state.cameraOn) {
-                WebRtcVideo(
-                    track = localTrack,
-                    eglContext = engine.eglContext,
-                    mirror = state.frontCamera,
-                    overlay = true,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text("Camera off", fontSize = 12.sp, color = Color(0xFFC3C9D0))
+            androidx.compose.runtime.key(bigIsLocal) {
+                if (bigIsLocal) {
+                    // The other person, small
+                    if (!remoteHasVideo) CallAvatar(state.peerName, 40)
+                    WebRtcVideo(
+                        track = remoteTrack,
+                        eglContext = engine.eglContext,
+                        mirror = false,
+                        overlay = true,
+                        onFirstFrame = { remoteHasVideo = true },
+                        modifier = Modifier.fillMaxSize().alpha(if (remoteHasVideo) 1f else 0f)
+                    )
+                } else if (state.cameraOn) {
+                    WebRtcVideo(
+                        track = localTrack,
+                        eglContext = engine.eglContext,
+                        mirror = state.frontCamera,
+                        overlay = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("Camera off", fontSize = 12.sp, color = Color(0xFFC3C9D0))
+                }
             }
+            // Catches the tap (the video view itself does not pass it on)
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .clickable(enabled = state.cameraOn) { swapped = !swapped }
+                    .pointerInput(maxX, maxY) {
+                        detectDragGestures(
+                            onDragEnd = {
+                                val toRight = posX.value + boxW / 2 > areaW / 2
+                                val toBottom = posY.value + boxH / 2 > (minY + maxY + boxH) / 2
+                                dragScope.launch { posX.animateTo(if (toRight) maxX else minX) }
+                                dragScope.launch { posY.animateTo(if (toBottom) maxY else minY) }
+                            }
+                        ) { change, amount ->
+                            change.consume()
+                            dragScope.launch {
+                                posX.snapTo((posX.value + amount.x).coerceIn(minX, maxX))
+                                posY.snapTo((posY.value + amount.y).coerceIn(minY, maxY))
+                            }
+                        }
+                    }
+            )
         }
 
         // Controls over a soft shade
@@ -568,6 +640,10 @@ private fun statusText(s: CallState): String = when (s.phase) {
     }
     CallPhase.IDLE -> ""
 }
+
+/** Reports the size of the element in pixels. */
+private fun Modifier.androidx_onSize(onSize: (Float, Float) -> Unit): Modifier =
+    this.onSizeChanged { size -> onSize(size.width.toFloat(), size.height.toFloat()) }
 
 /** Draws one WebRTC video track. */
 @Composable

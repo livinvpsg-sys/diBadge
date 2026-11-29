@@ -115,6 +115,10 @@ class CallEngine private constructor(private val appContext: Context) {
     private val _remoteVideo = MutableStateFlow<VideoTrack?>(null)
     val remoteVideo: StateFlow<VideoTrack?> = _remoteVideo.asStateFlow()
 
+    private val _notices = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** Short messages for the call screen to show once (for example, the camera could not start). */
+    val notices: kotlinx.coroutines.flow.SharedFlow<String> = _notices
+
     private val eglBase: EglBase = EglBase.create()
     /** The screens need this to draw video (SurfaceViewRenderer.init). */
     val eglContext: EglBase.Context get() = eglBase.eglBaseContext
@@ -413,9 +417,16 @@ class CallEngine private constructor(private val appContext: Context) {
 
     /** Turns your camera on or off. Works in a voice call too: the other person then sees your video. */
     fun setCameraOn(on: Boolean) {
-        val track = videoTrack ?: return
+        val track = videoTrack ?: run {
+            if (on) _notices.tryEmit("Camera is not ready yet. Try again in a moment.")
+            return
+        }
         if (on) {
-            startCapture()
+            if (!startCapture()) {
+                // The camera did not start: keep the button off instead of showing a camera that is not running
+                _notices.tryEmit("Could not start the camera. Close other apps that use it and try again.")
+                return
+            }
             track.setEnabled(true)
         } else {
             track.setEnabled(false)
@@ -1121,23 +1132,26 @@ class CallEngine private constructor(private val appContext: Context) {
 
     // ================================================================ camera and sound
 
-    private fun startCapture() {
-        if (capturing) return
-        val source = videoSource ?: return
+    /** Starts the camera. True when it is running (or already was), false when it could not be started. */
+    private fun startCapture(): Boolean {
+        if (capturing) return true
+        val source = videoSource ?: return false
         try {
             val enumerator = Camera2Enumerator(appContext)
             val front = _state.value.frontCamera
             val name = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) == front }
-                ?: enumerator.deviceNames.firstOrNull() ?: return
-            val cap = enumerator.createCapturer(name, null) ?: return
+                ?: enumerator.deviceNames.firstOrNull() ?: return false
+            val cap = enumerator.createCapturer(name, null) ?: return false
             val helper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
             cap.initialize(helper, appContext, source.capturerObserver)
             cap.startCapture(1280, 720, 30)
             capturer = cap
             surfaceHelper = helper
             capturing = true
+            return true
         } catch (e: Exception) {
             Log.w(TAG, "camera: ${e.message}")
+            return false
         }
     }
 
