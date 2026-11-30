@@ -892,8 +892,8 @@ fun ConnectionRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    // Open card: the location sits right under the name. Closed card: organisation, role and date instead.
-                    if (isExpanded && countryName.isNotBlank()) {
+                    // The country always sits right under the name, open or closed
+                    if (countryName.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(top = 2.dp)
@@ -1125,20 +1125,19 @@ private fun RequestCardBody(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    if (expanded) {
-                        if (countryName.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = "Country",
-                                    tint = secondaryTextColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = countryName, fontSize = 13.sp, color = secondaryTextColor)
-                            }
+                    if (countryName.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = "Country",
+                                tint = secondaryTextColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = countryName, fontSize = 13.sp, color = secondaryTextColor)
                         }
-                    } else {
+                    }
+                    if (!expanded) {
                         CompanyRoleLine(
                             organization = item.organization,
                             role = item.role,
@@ -1227,6 +1226,9 @@ private fun RequestRow(
     onClick: () -> Unit
 ) {
     val avatarBgColor = remember(item.id, item.uid) { UserColorUtils.getColorForName(item.uid.ifBlank { item.id }) }
+    val countryName = remember(item.country) {
+        if (item.country.isBlank()) "" else CountryData.getCountryDisplayName(item.country)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1265,6 +1267,18 @@ private fun RequestRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (countryName.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = "Country",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = countryName, fontSize = 13.sp, lineHeight = 16.sp, color = secondaryTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (item.organization.isNotBlank() || item.role.isNotBlank()) {
                 Box(modifier = Modifier.padding(top = 2.dp)) {
                     CompanyRoleLine(
@@ -1678,21 +1692,19 @@ fun SuggestionRow(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    if (isExpanded) {
-                        // Expanded: country under the name
-                        if (countryName.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = "Country",
-                                    tint = secondaryTextColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = countryName, fontSize = 13.sp, color = secondaryTextColor)
-                            }
+                    if (countryName.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = "Country",
+                                tint = secondaryTextColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = countryName, fontSize = 13.sp, color = secondaryTextColor)
                         }
-                    } else {
+                    }
+                    if (!isExpanded) {
                         // Collapsed: company | role under the name
                         CompanyRoleLine(
                             organization = item.organization,
