@@ -78,12 +78,14 @@ import kotlinx.coroutines.launch
 
 enum class HomeTab(
     val label: String,
-    @DrawableRes val iconRes: Int
+    @DrawableRes val iconRes: Int,
+    // Solid version shown while the tab is selected
+    @DrawableRes val filledIconRes: Int
 ) {
-    Home("Chats", R.drawable.ic_dibadge_nav),
-    Connections("Connections", R.drawable.ic_connections),
-    MyTasks("My Tasks", R.drawable.ic_my_tasks),
-    Note("Inbox", R.drawable.ic_inbox)
+    Home("Chats", R.drawable.ic_chat, R.drawable.ic_chat_filled),
+    Connections("Connections", R.drawable.ic_connections, R.drawable.ic_connections_filled),
+    MyTasks("My Tasks", R.drawable.ic_my_tasks, R.drawable.ic_my_tasks_filled),
+    Note("Inbox", R.drawable.ic_inbox, R.drawable.ic_inbox_filled)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -818,32 +820,19 @@ fun AppBottomBar(
                 onClick = { onTabSelected(tab) },
                 icon = {
                     Box {
-                        if (tab == HomeTab.Home && isSelected) {
-                            // Logo keeps its light-to-dark gradient, but built from the theme accent
-                            val logoBrush = Brush.linearGradient(
-                                colors = listOf(
-                                    lerp(diBadgeColors.accent, Color.White, 0.35f),
-                                    lerp(diBadgeColors.accent, Color.Black, 0.35f)
-                                )
-                            )
+                        // One flat colour for every tab: the accent when selected
+                        Icon(
+                            painter = painterResource(id = if (isSelected) tab.filledIconRes else tab.iconRes),
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(iconSize)
+                        )
+
+                        // White box, tick and lines on the solid My Tasks tile
+                        if (isSelected && tab == HomeTab.MyTasks) {
                             Icon(
-                                painter = painterResource(id = R.drawable.ic_dibadge_mark),
-                                contentDescription = tab.label,
-                                tint = Color.Unspecified,
-                                modifier = Modifier
-                                    .size(iconSize)
-                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                    .drawWithCache {
-                                        onDrawWithContent {
-                                            drawContent()
-                                            drawRect(brush = logoBrush, blendMode = BlendMode.SrcIn)
-                                        }
-                                    }
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(id = tab.iconRes),
-                                contentDescription = tab.label,
+                                painter = painterResource(id = R.drawable.ic_my_tasks_marks),
+                                contentDescription = null,
+                                tint = androidx.compose.ui.graphics.Color.Unspecified,
                                 modifier = Modifier.size(iconSize)
                             )
                         }
@@ -865,16 +854,17 @@ fun AppBottomBar(
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.onBackground,
-                    selectedTextColor = colors.onBackground,
+                    selectedIconColor = diBadgeColors.accent,
+                    selectedTextColor = diBadgeColors.accent,
                     indicatorColor = Color.Transparent,
-                    unselectedIconColor = diBadgeColors.tabInactive,
-                    unselectedTextColor = diBadgeColors.tabInactive
+                    // Full-strength colour (no fading) so new users can see every tab
+                    unselectedIconColor = colors.onBackground,
+                    unselectedTextColor = colors.onBackground
                 )
             )
         }
